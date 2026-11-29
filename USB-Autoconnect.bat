@@ -1,4 +1,3 @@
-
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 title Arduino Serial Monitor
@@ -412,45 +411,6 @@ function Draw-Prompt {
         }
     }
     catch {}
-}
-
-#Toggle Serial Port
-
-function Toggle-SerialPort {
-
-    try {
-
-        if ($null -eq $port) {
-            throw "Serial port object unavailable."
-        }
-
-        if ($port.IsOpen) {
-
-            $port.Close()
-            $script:portOpen = $false
-            $script:pauseStatus = '[2PORT CLOSED AVAILABLE FOR UPLOAD]'
-
-        }
-        else {
-
-            $port.Open()
-            $port.DiscardInBuffer()
-            $port.DiscardOutBuffer()
-
-            $script:portOpen = $true
-            $script:pauseStatus = '[PORT OPEN]'
-
-        }
-
-    }
-    catch {
-
-        $script:portOpen = $false
-        $script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
-
-    }
-	Draw-Header
-    Draw-Prompt
 }
 
 # --------------------------------------------------
@@ -909,8 +869,6 @@ function Handle-Input($port) {
     
 		# MORE MENU
 
-		if ($script:pausePage -eq 'more') {
-
 			if ($key -eq 'R') {
 				$script:exitCode = 3
 				$script:quit = $true
@@ -928,7 +886,7 @@ function Handle-Input($port) {
 
 					if ($port.IsOpen) {
 						$port.Close()
-						$script:pauseStatus = '[PORT CLOSED AVAILABLE FOR UPLOAD]'
+						$script:pauseStatus = "[PORT CLOSED: $device AVAILABLE FOR UPLOAD]"
 
 					}
 					else {
@@ -948,7 +906,7 @@ function Handle-Input($port) {
 					$script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
 
 				}
-			}
+			
 			Draw-Header
 			Draw-Prompt
 			return ''
@@ -1215,9 +1173,9 @@ $verifyMode = [uint32]0
                 $port.DtrEnable = $false
                 Start-Sleep -Milliseconds 500
                 $port.DtrEnable = $true
-		$script:pauseStatus = ''
-		$script:paused = -not $script:paused
-		Print-log "[$device RESET SUCCESSFUL]" '92'
+				$script:pauseStatus = ''
+				$script:paused = -not $script:paused
+				Print-log "[$device RESET SUCCESSFUL]" '92'
                 Draw-Prompt
             }
 
@@ -1258,39 +1216,6 @@ $verifyMode = [uint32]0
                 $script:exitCode = 0
                 $script:quit = $true
             }
-
-			'F' {
-
-				try {
-
-					if ($port.IsOpen) {
-
-						$port.Close()
-						$script:pauseStatus = '[1PORT CLOSED AVAILABLE FOR UPLOAD]'
-
-					}
-					else {
-
-						$port.Open()
-						$port.DiscardInBuffer()
-						$port.DiscardOutBuffer()
-
-						$script:pauseStatus = '[PORT OPEN]'
-
-					}
-
-					$script:portOpen = $port.IsOpen
-
-				}
-				catch {
-
-					$script:portOpen = $false
-					$script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
-
-				}
-				Draw-Header
-				Draw-Prompt
-			}
 
     }
 
@@ -1388,4 +1313,3 @@ if ($script:quit) {
 }
 
 exit 0
-
