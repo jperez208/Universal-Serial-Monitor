@@ -119,7 +119,7 @@ if defined INPUT set "DATABITS=!INPUT!"
 if not "!DATABITS!"=="5" if not "!DATABITS!"=="6" if not "!DATABITS!"=="7" if not "!DATABITS!"=="8" goto SETTINGS_MENU
 
 set "INPUT="
-set /p "INPUT=Parity ([N]one/[O]dd/[E]ven/[M]ark/[S]pace) [!PARITY!]: "
+set /p "INPUT=Parity (N/O/E/M/S) [!PARITY!]: "
 if defined INPUT set "PARITY=!INPUT!"
 
 if /i "!PARITY!"=="N" set "PARITY=None"
@@ -146,7 +146,6 @@ set "PS_TEMP=%TEMP%\arduino_mon_%RANDOM%.ps1"
 set "BAT_FILE=%~f0"
 
 echo.
-echo Extracting Arduino Serial Monitor...
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
  "$ErrorActionPreference='Stop'; try { $c=[IO.File]::ReadAllText($env:BAT_FILE); $m='###PS_START###'; $i=$c.LastIndexOf($m); if($i -lt 0){throw 'PowerShell marker missing'}; $s=$c.Substring($i+$m.Length); [IO.File]::WriteAllText($env:PS_TEMP,$s,[Text.UTF8Encoding]::new($false)); exit 0 } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
@@ -193,6 +192,7 @@ $baud = [int]$env:BAUD
 $dataBits = [int]$env:DATABITS
 $parity = [System.IO.Ports.Parity]$env:PARITY
 $stopBits = [System.IO.Ports.StopBits]$env:STOPBITS
+$device  = $env:AUTONAME
 
 # Logging configuration
 $script:logDir = $env:DEFAULT_LOG_DIR.TrimEnd('\')
@@ -208,6 +208,7 @@ $script:pausePage = 'menu'
 $script:pauseStatus = ''
 $script:quit = $false
 $script:exitCode = 0
+$script:portOpen = $false
 
 $script:sessionLog = [System.Collections.Generic.List[string]]::new()
 $script:visibleLog = [System.Collections.Generic.List[object]]::new()
@@ -217,6 +218,7 @@ $script:logRow = 0
 $script:historyOffset = 0
 $script:historyView = $false
 $script:historyDirty = $true
+$tx = '[TX] ->'
 
 # --------------------------------------------------
 # SAFE CURSOR
@@ -247,10 +249,11 @@ function Draw-Header {
     try {
         $w = [Console]::WindowWidth
         $e = $script:esc
+		$portState = if ($script:portOpen) { 'OPEN' } else { 'CLOSED' }
 
         $lines = @(
-            '             ARDUINO SERIAL MONITOR',
-            " Port: $portName | Baud: $baud | Data: $dataBits | Parity: $parity | Stop: $stopBits",
+            "             $($device) SERIAL MONITOR",
+            " Port: $portName ($portState)| Baud: $baud | Data: $dataBits | Parity: $parity | Stop: $stopBits",
             '------------------------------------------------------------'
         )
 
@@ -361,7 +364,13 @@ function Draw-Prompt {
    		 $line3 = 'Backspace=Edit | Enter=Confirm | Esc=Cancel'
 		}
             elseif ($script:pausePage -eq 'more') {
-                $line2 = 'Options: R=Rescan | B=Back'
+			$portStatus = if ($script:portOpen) {
+    			'Port (Open)'
+			}
+			else {
+   			 'Port (Closed)'
+			}
+                $line2 = "Options: B=Back | R=Rescan | F = $portStatus"
                 $line3 = $script:pauseStatus
             }
             else {
@@ -371,8 +380,8 @@ function Draw-Prompt {
         }
         else {
             $line1 = ''
-            $line2 = ''
-            $line3 = "[TX] (Enter to send | Ctrl+P to pause) > $script:txBuffer"
+            $line2 = 'Enter to send | CTRL+P Pause | CTRL+R Reset'
+            $line3 = "$tx$($script:txBuffer)$script:pauseStatus"
         }
 
         $lines = @($line1, $line2, $line3)
@@ -405,6 +414,44 @@ function Draw-Prompt {
     catch {}
 }
 
+#Toggle Serial Port
+
+function Toggle-SerialPort {
+
+    try {
+
+        if ($null -eq $port) {
+            throw "Serial port object unavailable."
+        }
+
+        if ($port.IsOpen) {
+
+            $port.Close()
+            $script:portOpen = $false
+            $script:pauseStatus = '[2PORT CLOSED AVAILABLE FOR UPLOAD]'
+
+        }
+        else {
+
+            $port.Open()
+            $port.DiscardInBuffer()
+            $port.DiscardOutBuffer()
+
+            $script:portOpen = $true
+            $script:pauseStatus = '[PORT OPEN]'
+
+        }
+
+    }
+    catch {
+
+        $script:portOpen = $false
+        $script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
+
+    }
+	Draw-Header
+    Draw-Prompt
+}
 
 # --------------------------------------------------
 # SERIAL LOG OUTPUT
@@ -745,6 +792,17 @@ function Handle-Input($port) {
 		) {
 			return 'P'
 		}
+		elseif(-not $script:paused -and $keyDown -eq 1 -and $ctrl -and $keyCode -eq 82)
+		{
+		$script:pauseStatus = "[RESETTING $device VIA DTR...]"
+                #Draw-Prompt
+                $port.DtrEnable = $false
+                Start-Sleep -Milliseconds 500
+		$port.DtrEnable = $true
+		$script:pauseStatus = ''
+		Print-log "[$device RESET SUCCESSFUL]" '92'
+                #Draw-Prompt
+}
         # ==========================================
         # PAUSED MODE
         # ==========================================
@@ -848,21 +906,55 @@ function Handle-Input($port) {
 
             $key = [char]$charCode
 
-            # MORE MENU
+    
+		# MORE MENU
 
-            if ($script:pausePage -eq 'more') {
+		if ($script:pausePage -eq 'more') {
 
-                if ($key -eq 'R') {
-                    $script:exitCode = 3
-                    $script:quit = $true
-                }
-                elseif ($key -eq 'B') {
-                    $script:pausePage = 'menu'
-                }
+			if ($key -eq 'R') {
+				$script:exitCode = 3
+				$script:quit = $true
+			}
+			elseif ($key -eq 'B') {
+				$script:pausePage = 'menu'
+			}
+			elseif ($key -eq 'F') {
 
-                Draw-Prompt
-                return ''
-            }
+				try {
+
+					if ($null -eq $port) {
+						throw "Serial port object unavailable."
+					}
+
+					if ($port.IsOpen) {
+						$port.Close()
+						$script:pauseStatus = '[PORT CLOSED AVAILABLE FOR UPLOAD]'
+
+					}
+					else {
+
+						$port.Open()
+						$port.DiscardInBuffer()
+						$port.DiscardOutBuffer()
+						$script:pauseStatus= '[PORT OPEN]'
+					}
+					
+					$script:portOpen = $port.IsOpen
+
+				}
+				catch {
+
+					$script:portOpen = $false
+					$script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
+
+				}
+			}
+			Draw-Header
+			Draw-Prompt
+			return ''
+		}
+
+
 
             # MAIN PAUSED MENU
 
@@ -882,6 +974,7 @@ function Handle-Input($port) {
                     $script:dirBuffer = Join-Path $script:logDir $script:logFileName
                     $script:pauseStatus = ''
                 }
+	
             }
 
             Draw-Prompt
@@ -896,20 +989,33 @@ function Handle-Input($port) {
             return 'P'
         }
 
+
         # ENTER TRANSMITS
 
-        if ($keyCode -eq 13) {
+        # ENTER TRANSMITS
+		if ($keyCode -eq 13) {
 
-            $message = $script:txBuffer
-            $script:txBuffer = ''
+    		$message = $script:txBuffer
 
-            if ($null -ne $port -and $port.IsOpen) {
-                $port.Write($message + "`n")
-                Print-Log "[TX] $message" '36'
-            }
+    		if ($null -ne $port -and $port.IsOpen) {
 
-            Draw-Prompt
-        }
+      		  try {
+       		     $port.Write($message + "`r`n")
+
+         		   Print-Log "[TX] $message" '36'
+
+          		  $script:txBuffer = ''
+      		  }
+       		 catch {
+        		    Print-Log "[TX ERROR] $($_.Exception.Message)" '91'
+       		 }
+    		}
+    		else {
+      		  Print-Log "[TX ERROR] Serial port is not open- CTRL+P -> M -> F -> CTRL+R to toggle port and reset" '91'
+    		}
+
+  	  Draw-Prompt
+	}
 
         # BACKSPACE
 
@@ -994,6 +1100,7 @@ try {
     $port.DtrEnable = $true
     $port.ReadTimeout = 100
     $port.Open()
+    $script:portOpen = $true
 
     # ----------------------------------------------
     # INITIALIZE DISPLAY
@@ -1040,8 +1147,7 @@ $verifyMode = [uint32]0
     # ----------------------------------------------
 
     while (
-        -not $script:quit -and
-        $port.IsOpen
+        -not $script:quit
     ) {
 	
 		if (
@@ -1060,32 +1166,43 @@ $verifyMode = [uint32]0
             # PAUSE / RESUME
             # ======================================
 
-            'P' {
+            
+			'P' {
 
-                $script:paused = -not $script:paused
+				$script:paused = -not $script:paused
 
-                if ($script:paused) {
+				if ($script:paused) {
 
-                    $script:pauseStatus = ''
-                    $script:pausePage = 'menu'
-                    $script:savePrompt = $false
-                    $script:editingDir = $false
+					$script:pauseStatus = ''
+					$script:pausePage = 'menu'
+					$script:savePrompt = $false
+					$script:editingDir = $false
 
-                    Print-Log '[PAUSED]' '93'
-                }
-                else {
+					Print-Log '[PAUSED]' '93'
+				}
+				else {
 
-                    $script:historyOffset = 0
-                    $script:historyView = $false
+					$script:historyOffset = 0
+					$script:historyView = $false
 
-                    $port.DiscardInBuffer()
-                    $buffer = ''
+					# Clear input only if port is open
+					if ($null -ne $port -and $port.IsOpen) {
+						try {
+							$port.DiscardInBuffer()
+						}
+						catch {
+							$script:pauseStatus = "[BUFFER ERROR] $($_.Exception.Message)"
+						}
+					}
 
-                    Print-Log '[RESUMED]' '92'
-                }
+					$buffer = ''
 
-                Draw-Prompt
-            }
+					Print-Log '[RESUMED]' '92'
+				}
+
+				Draw-Prompt
+			}
+
 
             # ======================================
             # RESET TARGET USING DTR
@@ -1093,16 +1210,14 @@ $verifyMode = [uint32]0
 
             'R' {
 
-                $script:pauseStatus = '[RESETTING ARDUINO VIA DTR...]'
+                $script:pauseStatus = "[RESETTING $device VIA DTR...]"
                 Draw-Prompt
-
                 $port.DtrEnable = $false
-                Start-Sleep -Milliseconds 100
+                Start-Sleep -Milliseconds 500
                 $port.DtrEnable = $true
-
-                Start-Sleep -Milliseconds 100
-
-                $script:pauseStatus = '[ARDUINO RESET SUCCESSFUL]'
+		$script:pauseStatus = ''
+		$script:paused = -not $script:paused
+		Print-log "[$device RESET SUCCESSFUL]" '92'
                 Draw-Prompt
             }
 
@@ -1143,57 +1258,91 @@ $verifyMode = [uint32]0
                 $script:exitCode = 0
                 $script:quit = $true
             }
-        }
 
-        # ==========================================
-        # SERIAL RECEIVE
-        # ==========================================
+			'F' {
 
-        if (-not $script:paused -and -not $script:quit) {
+				try {
 
-            $chunk = $port.ReadExisting()
+					if ($port.IsOpen) {
 
-            if ($chunk.Length -gt 0) {
-                $buffer += $chunk
-            }
+						$port.Close()
+						$script:pauseStatus = '[1PORT CLOSED AVAILABLE FOR UPLOAD]'
 
-            # Process complete lines
-            while (($n = $buffer.IndexOf("`n")) -ge 0) {
+					}
+					else {
 
-                $line = $buffer.Substring(0, $n)
-                $line = $line.TrimEnd("`r")
-                $buffer = $buffer.Substring($n + 1)
+						$port.Open()
+						$port.DiscardInBuffer()
+						$port.DiscardOutBuffer()
 
-                $color = '37'
+						$script:pauseStatus = '[PORT OPEN]'
 
-                if ($line -match 'SUCCESS|OK|READY|DONE') {
-                    $color = '92'
-                }
-                elseif ($line -match 'ERROR|FAIL|FAULT|WARN|TIMEOUT') {
-                    $color = '91'
-                }
+					}
 
-                Print-Log $line $color
-                $timer.Restart()
-            }
+					$script:portOpen = $port.IsOpen
 
-            # Process partial lines after timeout
-            if (
-                $buffer.Length -ge 256 -or
-                (
-                    $buffer.Length -gt 0 -and
-                    $timer.ElapsedMilliseconds -ge 100
-                )
-            ) {
+				}
+				catch {
 
-                Print-Log $buffer '37'
-                $buffer = ''
-                $timer.Restart()
-            }
-        }
+					$script:portOpen = $false
+					$script:pauseStatus = "[PORT ERROR] $($_.Exception.Message)"
 
-        Start-Sleep -Milliseconds 10
+				}
+				Draw-Header
+				Draw-Prompt
+			}
+
     }
+
+    # ==========================================
+    # SERIAL RECEIVE
+    # ==========================================
+
+    if (-not $script:paused -and -not $script:quit -and $null -ne $port -and $port.IsOpen) {
+
+        $chunk = $port.ReadExisting()
+
+        if ($chunk.Length -gt 0) {
+            $buffer += $chunk
+        }
+
+        while (($n = $buffer.IndexOf("`n")) -ge 0) {
+
+            $line = $buffer.Substring(0, $n)
+            $line = $line.TrimEnd("`r")
+            $buffer = $buffer.Substring($n + 1)
+
+            $color = '37'
+
+            if ($line -match 'SUCCESS|OK|READY|DONE') {
+                $color = '92'
+            }
+            elseif ($line -match 'ERROR|FAIL|FAULT|WARN|TIMEOUT') {
+                $color = '91'
+            }
+
+            Print-Log $line $color
+            $timer.Restart()
+        }
+
+        if (
+            $buffer.Length -ge 256 -or
+            (
+                $buffer.Length -gt 0 -and
+                $timer.ElapsedMilliseconds -ge 100
+            )
+        ) {
+
+            Print-Log $buffer '37'
+            $buffer = ''
+            $timer.Restart()
+        }
+    }
+
+    Start-Sleep -Milliseconds 10
+
+}
+
 }
 catch {
 
@@ -1207,7 +1356,6 @@ catch {
 }
 finally {
 
-    # Restore original console input mode
     if ($null -ne $script:consoleHandle) {
 
         try {
@@ -1240,3 +1388,4 @@ if ($script:quit) {
 }
 
 exit 0
+
