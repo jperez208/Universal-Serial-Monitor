@@ -1,3 +1,4 @@
+
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 title Arduino Serial Monitor
@@ -101,6 +102,7 @@ set /p "KEEP=Keep current settings? [Y/n] (R to rescan): "
 if /i "!KEEP!"=="R" goto SCAN_PORTS
 if /i "!KEEP!"=="Y" goto CONNECT
 if "!KEEP!"=="" goto CONNECT
+goto SETTINGS_MENU
 
 set "INPUT="
 set /p "INPUT=Baud Rate [!BAUD!]: "
@@ -920,6 +922,7 @@ function Handle-Input($port) {
 
                 'P' {
                     return 'P'
+					$script.pauseStatus = ''
                 }
 
                 'M' {
@@ -945,6 +948,7 @@ function Handle-Input($port) {
 
 	if ($ctrl -and $k.Key -eq 'P') {
             return 'P'
+			$script:pauseStatus = ''
         }
 
 
@@ -1135,7 +1139,6 @@ $verifyMode = [uint32]0
 					$script:pausePage = 'menu'
 					$script:savePrompt = $false
 					$script:editingDir = $false
-
 					Print-Log '[PAUSED]' '93'
 				}
 				else {
@@ -1154,7 +1157,7 @@ $verifyMode = [uint32]0
 					}
 
 					$buffer = ''
-
+					$script:pauseStatus = ''
 					Print-Log '[RESUMED]' '92'
 				}
 
