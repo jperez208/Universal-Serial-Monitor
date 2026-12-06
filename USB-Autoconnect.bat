@@ -1,7 +1,6 @@
-
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title Arduino Serial Monitor
+title Universal Serial Monitor
 
 for /f %%A in ('echo prompt $E^| cmd') do set "ESC=%%A"
 set "BLUE=%ESC%[96m"
@@ -39,8 +38,14 @@ for /f "tokens=1,2,* delims=|" %%A in ('powershell -NoProfile -Command "$ports=G
 
 if !TOTALCOUNT! EQU 0 (
     echo %RED%No COM ports found.%RESET%
-    pause
-    goto SCAN_PORTS
+    set "MANUAL="
+    set /p "MANUAL=Manual Select port [e.g. COM3] or (R to rescan): "
+    if not defined MANUAL goto SCAN_PORTS
+    if /i "!MANUAL!"=="R" goto SCAN_PORTS
+    echo(!MANUAL!| findstr /r "^[0-9][0-9]*$" >nul && set "MANUAL=COM!MANUAL!"
+    set "AUTOCOM=!MANUAL!"
+    set "AUTONAME=Manual Device"
+    goto SETTINGS_MENU
 )
 
 if !MATCHCOUNT! EQU 0 (
@@ -60,8 +65,8 @@ if !MATCHCOUNT! EQU 0 (
     if errorlevel 1 goto SCAN_PORTS
     if !CHOICE! GTR !PORTCOUNT! goto SCAN_PORTS
 
-    set "AUTOCOM=!PORT_%CHOICE%!"
-    set "AUTONAME=!PORTNAME_%CHOICE%!"
+    call set "AUTOCOM=%%PORT_!CHOICE!%%"
+    call set "AUTONAME=%%PORTNAME_!CHOICE!%%"
 )
 
 if !MATCHCOUNT! EQU 1 (
@@ -102,7 +107,7 @@ set /p "KEEP=Keep current settings? [Y/n] (R to rescan): "
 if /i "!KEEP!"=="R" goto SCAN_PORTS
 if /i "!KEEP!"=="Y" goto CONNECT
 if "!KEEP!"=="" goto CONNECT
-goto SETTINGS_MENU
+if /i not "!KEEP!"=="N" goto SETTINGS_MENU
 
 set "INPUT="
 set /p "INPUT=Baud Rate [!BAUD!]: "
@@ -607,6 +612,9 @@ $mode = [uint32]0
     [ref]$mode
 ) | Out-Null
 
+# Preserve original console settings
+#$script:originalConsoleMode = [uint32]$mode
+
 # --------------------------------------------------
 # KEYBOARD INPUT
 # --------------------------------------------------
@@ -1079,20 +1087,22 @@ try {
 # ENABLE WINDOWS CONSOLE MOUSE EVENTS
 # ----------------------------------------------
 
-$ENABLE_MOUSE_INPUT = 0x0010
-$ENABLE_EXTENDED_FLAGS = 0x0080
+$ENABLE_QUICK_EDIT_MODE = 0x0040
+$ENABLE_EXTENDED_FLAGS  = 0x0080
+$ENABLE_MOUSE_INPUT     = 0x0010
 
 $newMode = (
     $script:originalConsoleMode -bor
-    $ENABLE_MOUSE_INPUT -bor
-    $ENABLE_EXTENDED_FLAGS
+	$ENABLE_QUICK_EDIT_MODE -bor
+    $ENABLE_EXTENDED_FLAGS -bor
+	$ENABLE_MOUSE_INPUT
 )
 
 if (-not [ConsoleMouseInput]::SetConsoleMode(
     $script:consoleHandle,
     [uint32]$newMode
 )) {
-    throw "Unable to enable console mouse input."
+    throw "Unable to enable console text selection."
 }
 
 # Verify mouse input is enabled
